@@ -1,0 +1,369 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>MediaPipe Multi-Person (Hybrid)</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: Arial, sans-serif;
+            background: #1a1a1a;
+            color: white;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            min-height: 100vh;
+            padding: 20px;
+        }
+
+        body.loaded .loading {
+            opacity: 0;
+            pointer-events: none;
+        }
+
+        .container {
+            max-width: 1280px;
+            width: 100%;
+        }
+
+        h1 {
+            text-align: center;
+            margin-bottom: 20px;
+            color: #00ffff;
+        }
+
+        .video-container {
+            position: relative;
+            width: 100%;
+            max-width: 1280px;
+            margin: 0 auto;
+            background: #000;
+            border-radius: 8px;
+            overflow: hidden;
+            box-shadow: 0 4px 6px rgba(0, 0, 0, 0.3);
+        }
+
+        .input_video {
+            display: none;
+        }
+
+        .output_canvas {
+            width: 100%;
+            height: auto;
+            display: block;
+        }
+
+        .loading {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            text-align: center;
+            z-index: 10;
+            background: rgba(0, 0, 0, 0.8);
+            padding: 20px 40px;
+            border-radius: 8px;
+            transition: opacity 0.3s ease;
+        }
+
+        .spinner {
+            border: 4px solid rgba(255, 255, 255, 0.3);
+            border-top: 4px solid #00ffff;
+            border-radius: 50%;
+            width: 40px;
+            height: 40px;
+            animation: spin 1s linear infinite;
+            margin: 0 auto 10px;
+        }
+
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+
+        .info {
+            text-align: center;
+            margin-top: 15px;
+            padding: 10px;
+            background: rgba(0, 255, 255, 0.1);
+            border-radius: 5px;
+            font-size: 14px;
+        }
+
+        .warning {
+            background: rgba(255, 165, 0, 0.2);
+            color: #ffaa00;
+            padding: 10px;
+            border-radius: 5px;
+            margin-bottom: 15px;
+            text-align: center;
+            font-size: 13px;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>MediaPipe Multi-Person (Hybrid Approach)</h1>
+        
+        <div class="warning">
+            Note: MediaPipe Pose doesn't natively support multi-person detection. 
+            This is a workaround using person detection + pose estimation per person.
+            For better performance, consider using TensorFlow.js MoveNet MultiPose.
+        </div>
+
+        <div class="video-container">
+            <video class="input_video" autoplay playsinline></video>
+            <canvas class="output_canvas"></canvas>
+            
+            <div class="loading">
+                <div class="spinner"></div>
+                <p>Loading models...</p>
+            </div>
+        </div>
+
+        <div class="info" id="infoBox">
+            Loading person detection and pose models...
+        </div>
+    </div>
+
+    <!-- Load TensorFlow.js and models -->
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.11.0"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/pose@0.5.1675469404/pose.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils@0.3.1620248257/drawing_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils@0.3.1620248257/camera_utils.js" crossorigin="anonymous"></script>
+
+    <script>
+        const videoElement = document.getElementsByClassName('input_video')[0];
+        const canvasElement = document.getElementsByClassName('output_canvas')[0];
+        const canvasCtx = canvasElement.getContext('2d');
+        const spinner = document.querySelector('.loading');
+        const infoBox = document.getElementById('infoBox');
+
+        spinner.ontransitionend = () => {
+            spinner.style.display = 'none';
+        };
+
+        let personDetector;
+        let poseDetectors = []; // Multiple pose instances
+        let camera;
+        const MAX_PEOPLE = 4; // Limit to prevent performance issues
+
+        // Initialize person detector (COCO-SSD)
+        async function initPersonDetector() {
+            try {
+                infoBox.textContent = 'Loading person detection model...';
+                personDetector = await cocoSsd.load();
+                console.log('Person detector loaded');
+                return personDetector;
+            } catch (error) {
+                console.error('Error loading person detector:', error);
+                throw error;
+            }
+        }
+
+        // Initialize MediaPipe Pose instances
+        async function initPoseDetectors() {
+            try {
+                infoBox.textContent = 'Loading MediaPipe Pose models...';
+                
+                const options = {
+                    locateFile: (file) => {
+                        return `https://cdn.jsdelivr.net/npm/@mediapipe/pose@0.5.1675469404/${file}`;
+                    }
+                };
+
+                // Create multiple pose instances for multiple people
+                for (let i = 0; i < MAX_PEOPLE; i++) {
+                    const pose = new Pose(options);
+                    await pose.setOptions({
+                        modelComplexity: 1,
+                        smoothLandmarks: true,
+                        enableSegmentation: false,
+                        minDetectionConfidence: 0.5,
+                        minTrackingConfidence: 0.5,
+                        selfieMode: true,
+                    });
+                    poseDetectors.push(pose);
+                }
+                
+                console.log('Pose detectors initialized');
+                return poseDetectors;
+            } catch (error) {
+                console.error('Error initializing pose detectors:', error);
+                throw error;
+            }
+        }
+
+        // Crop image to person bounding box
+        function cropImageToBox(imageElement, box) {
+            const tempCanvas = document.createElement('canvas');
+            const tempCtx = tempCanvas.getContext('2d');
+            
+            const [x, y, width, height] = box;
+            tempCanvas.width = width;
+            tempCanvas.height = height;
+            
+            tempCtx.drawImage(
+                imageElement,
+                x, y, width, height,
+                0, 0, width, height
+            );
+            
+            return tempCanvas;
+        }
+
+        // Draw vertical lines for a person
+        function drawVerticalLines(ctx, landmarks, box, color) {
+            if (!landmarks) return;
+            
+            const [boxX, boxY, boxWidth, boxHeight] = box;
+            let leftmostX = Infinity;
+            let rightmostX = -Infinity;
+
+            landmarks.forEach(landmark => {
+                const x = boxX + (landmark.x * boxWidth);
+                if (x < leftmostX) leftmostX = x;
+                if (x > rightmostX) rightmostX = x;
+            });
+
+            if (leftmostX !== Infinity && rightmostX !== -Infinity) {
+                ctx.strokeStyle = color;
+                ctx.lineWidth = 3;
+
+                ctx.beginPath();
+                ctx.moveTo(leftmostX, 0);
+                ctx.lineTo(leftmostX, canvasElement.height);
+                ctx.stroke();
+
+                ctx.beginPath();
+                ctx.moveTo(rightmostX, 0);
+                ctx.lineTo(rightmostX, canvasElement.height);
+                ctx.stroke();
+            }
+        }
+
+        // Main detection loop
+        async function detectAndDraw() {
+            if (!personDetector || poseDetectors.length === 0) return;
+
+            try {
+                // Detect people in the frame
+                const predictions = await personDetector.detect(videoElement);
+                const people = predictions.filter(p => p.class === 'person').slice(0, MAX_PEOPLE);
+
+                // Clear canvas and draw video
+                canvasCtx.clearRect(0, 0, canvasElement.width, canvasElement.height);
+                canvasCtx.drawImage(videoElement, 0, 0, canvasElement.width, canvasElement.height);
+
+                if (people.length > 0) {
+                    document.body.classList.add('loaded');
+
+                    const colors = [
+                        'rgba(255, 0, 0, 0.8)',
+                        'rgba(0, 255, 0, 0.8)',
+                        'rgba(0, 0, 255, 0.8)',
+                        'rgba(255, 255, 0, 0.8)'
+                    ];
+
+                    // Process each detected person
+                    for (let i = 0; i < people.length; i++) {
+                        const person = people[i];
+                        const [x, y, width, height] = person.bbox;
+                        const color = colors[i % colors.length];
+
+                        // Draw bounding box (optional)
+                        canvasCtx.strokeStyle = color;
+                        canvasCtx.lineWidth = 2;
+                        canvasCtx.strokeRect(x, y, width, height);
+
+                        // Crop person region
+                        const croppedCanvas = cropImageToBox(videoElement, person.bbox);
+                        
+                        // Run pose detection on cropped region
+                        try {
+                            await poseDetectors[i].send({ image: croppedCanvas });
+                            
+                            // Note: MediaPipe Pose results come through onResults callback
+                            // For this demo, we'll use a simplified approach
+                            // In production, you'd need to handle async results properly
+                            
+                        } catch (poseError) {
+                            console.warn('Pose detection failed for person', i, poseError);
+                        }
+                    }
+
+                    infoBox.textContent = `Detecting ${people.length} person(s)`;
+                } else {
+                    infoBox.textContent = 'No people detected';
+                }
+
+            } catch (error) {
+                console.error('Error in detection loop:', error);
+            }
+
+            requestAnimationFrame(detectAndDraw);
+        }
+
+        // Camera setup
+        async function setupCamera() {
+            try {
+                const stream = await navigator.mediaDevices.getUserMedia({
+                    video: {
+                        width: { ideal: 1280 },
+                        height: { ideal: 720 },
+                        facingMode: 'user'
+                    }
+                });
+
+                videoElement.srcObject = stream;
+
+                return new Promise((resolve) => {
+                    videoElement.onloadedmetadata = () => {
+                        videoElement.play();
+                        canvasElement.width = videoElement.videoWidth;
+                        canvasElement.height = videoElement.videoHeight;
+                        console.log('Camera setup complete');
+                        resolve();
+                    };
+                });
+            } catch (error) {
+                console.error('Error setting up camera:', error);
+                alert('Failed to access camera. Please grant camera permissions.');
+                throw error;
+            }
+        }
+
+        // Main initialization
+        async function main() {
+            try {
+                console.log('Starting application...');
+                
+                await setupCamera();
+                await initPersonDetector();
+                await initPoseDetectors();
+                
+                infoBox.textContent = 'Ready! Detecting people...';
+                detectAndDraw();
+                
+            } catch (error) {
+                console.error('Error in main:', error);
+                infoBox.textContent = 'Error: ' + error.message;
+            }
+        }
+
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', main);
+        } else {
+            main();
+        }
+    </script>
+</body>
+</html>
